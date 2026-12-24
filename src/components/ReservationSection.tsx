@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CheckCircle2, ExternalLink } from 'lucide-react';
+import { ApiResponseError, fetchJsonSafe } from '../lib/api.ts';
 import type { ReservationDTO } from '../types.ts';
 
 type ReservationSectionProps = {
@@ -28,27 +29,38 @@ export function ReservationSection({ maxGuestsPerSlot }: ReservationSectionProps
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      const res = await fetch('/api/reservations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          customerName,
-          customerPhone,
-          customerEmail,
-          reservationDate,
-          reservationTime,
-          guestCount: Number(guestCount),
-          specialRequests,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Could not submit reservation request.');
-        return;
-      }
+      const data = await fetchJsonSafe<{
+        reservation: ReservationDTO;
+        whatsappUrl: string | null;
+        whatsappMessage: string;
+      }>(
+        '/api/reservations',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            customerName,
+            customerPhone,
+            customerEmail,
+            reservationDate,
+            reservationTime,
+            guestCount: Number(guestCount),
+            specialRequests,
+          }),
+        },
+        'Could not submit reservation request.'
+      );
       setResult(data);
-    } catch {
-      setErrorMsg('Network error submitting reservation request.');
+    } catch (err) {
+      if (err instanceof ApiResponseError) {
+        setErrorMsg(
+          err.isBackendUnavailable
+            ? 'Online reservations require the backend server to be connected. Please contact us directly by phone or WhatsApp.'
+            : err.message
+        );
+      } else {
+        setErrorMsg('Network error submitting reservation request.');
+      }
     } finally {
       setSubmitting(false);
     }

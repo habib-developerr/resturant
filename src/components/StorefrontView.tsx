@@ -27,6 +27,7 @@ import type {
   RestaurantSettingsDTO,
   StorefrontPayload,
 } from '../types.ts';
+import { ApiResponseError, fetchJsonSafe } from '../lib/api.ts';
 import { formatDisplayMoney, getEffectiveDisplayCurrencies } from '../lib/currency.ts';
 import { auth, authFetch } from '../lib/firebase.ts';
 import { buildWhatsAppUrl, formatMoney, isSafeHttpUrl } from '../lib/format.ts';
@@ -482,13 +483,12 @@ export function StorefrontView({ data }: StorefrontViewProps) {
     const params = new URLSearchParams(window.location.search);
     const tableToken = params.get('table');
     if (!tableToken) return;
-    fetch(`/api/tables/verify/${encodeURIComponent(tableToken)}`)
-      .then(async (res) => {
-        const out = await res.json();
-        if (!res.ok) {
-          setTableError(out.error || 'This table QR code is inactive.');
-          return;
-        }
+    fetchJsonSafe<{ table: { id: number; tableNumber: string; label?: string } }>(
+      `/api/tables/verify/${encodeURIComponent(tableToken)}`,
+      undefined,
+      'This table QR code is inactive.'
+    )
+      .then((out) => {
         setVerifiedTable({
           id: out.table.id,
           tableNumber: out.table.tableNumber,
@@ -496,8 +496,16 @@ export function StorefrontView({ data }: StorefrontViewProps) {
           token: tableToken,
         });
       })
-      .catch(() => {
-        setTableError('Unable to verify table QR code.');
+      .catch((err) => {
+        if (err instanceof ApiResponseError) {
+          setTableError(
+            err.isBackendUnavailable
+              ? 'Table QR verification requires the backend server to be connected.'
+              : err.message
+          );
+        } else {
+          setTableError('Unable to verify table QR code.');
+        }
       });
   }, []);
 
@@ -833,28 +841,36 @@ export function StorefrontView({ data }: StorefrontViewProps) {
     setRevStatus(null);
     setRevSubmitting(true);
     try {
-      const res = await fetch('/api/reviews', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          customerName: revName,
-          rating: revRating,
-          comment: revComment,
-          orderNumber: revOrderNo,
-        }),
-      });
-      const out = await res.json();
-      if (!res.ok) {
-        setRevStatus({ type: 'err', text: out.error || 'Could not submit review.' });
-        return;
-      }
+      const out = await fetchJsonSafe<{ message: string }>(
+        '/api/reviews',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            customerName: revName,
+            rating: revRating,
+            comment: revComment,
+            orderNumber: revOrderNo,
+          }),
+        },
+        'Could not submit review.'
+      );
       setRevStatus({ type: 'ok', text: out.message });
       setRevName('');
       setRevRating(5);
       setRevOrderNo('');
       setRevComment('');
-    } catch {
-      setRevStatus({ type: 'err', text: 'Network error submitting review.' });
+    } catch (err) {
+      if (err instanceof ApiResponseError) {
+        setRevStatus({
+          type: 'err',
+          text: err.isBackendUnavailable
+            ? 'Review submissions require the backend server to be connected.'
+            : err.message,
+        });
+      } else {
+        setRevStatus({ type: 'err', text: 'Network error submitting review.' });
+      }
     } finally {
       setRevSubmitting(false);
     }
@@ -1233,9 +1249,27 @@ export function StorefrontView({ data }: StorefrontViewProps) {
           </p>
         )}
 
-        {filteredMenu.length === 0 ? (
-          <div className="py-16 text-center bg-white border border-[#E2DBD0] rounded-lg">
-            <p className="text-sm text-[#7A7469]">No dishes match your filter.</p>
+        {menuItems.length === 0 ? (
+          <div className="py-16 px-6 text-center bg-white border border-[#E2DBD0] rounded-lg space-y-2">
+            <h3 className="font-display text-2xl text-[#20201D]">Menu coming soon</h3>
+            <p className="text-sm text-[#7A7469] max-w-md mx-auto">
+              Our menu is currently being updated. Please check back shortly or reach out to us directly.
+            </p>
+          </div>
+        ) : filteredMenu.length === 0 ? (
+          <div className="py-16 px-6 text-center bg-white border border-[#E2DBD0] rounded-lg space-y-3">
+            <p className="text-sm text-[#7A7469]">No dishes match your current search or filter.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveCategory('all');
+                setDietaryFilter('all');
+                setSearchQuery('');
+              }}
+              className="h-9 px-4 border border-[#CFC5B6] hover:border-[#20201D] text-xs font-medium text-[#20201D] rounded-md transition-colors"
+            >
+              Clear filters
+            </button>
           </div>
         ) : (
           <div className="grid lg:grid-cols-2 gap-4 lg:gap-5">

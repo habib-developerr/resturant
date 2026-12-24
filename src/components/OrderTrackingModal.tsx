@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Package, RefreshCw, Search, X, XCircle } from 'lucide-react';
 import type { RestaurantSettingsDTO, TrackedOrderDTO } from '../types.ts';
+import { ApiResponseError, fetchJsonSafe } from '../lib/api.ts';
 import { formatMoney, formatStatusLabel } from '../lib/format.ts';
 
 type OrderTrackingModalProps = {
@@ -52,16 +53,23 @@ export function OrderTrackingModal({
     setError(null);
     try {
       const qs = new URLSearchParams({ orderNumber: cleanOrd, phone: cleanPh });
-      const res = await fetch(`/api/orders/track?${qs.toString()}`);
-      const data = await res.json();
-      if (!res.ok) {
-        setTracked(null);
-        setError(data.error || 'Could not locate this order.');
-        return;
+      const data = await fetchJsonSafe<{ order: TrackedOrderDTO }>(
+        `/api/orders/track?${qs.toString()}`,
+        undefined,
+        'Could not locate this order.'
+      );
+      setTracked(data.order);
+    } catch (err) {
+      setTracked(null);
+      if (err instanceof ApiResponseError) {
+        setError(
+          err.isBackendUnavailable
+            ? 'Live order tracking requires the backend server to be connected.'
+            : err.message
+        );
+      } else {
+        setError('Network error while checking order status.');
       }
-      setTracked(data.order as TrackedOrderDTO);
-    } catch {
-      setError('Network error while checking order status.');
     } finally {
       setLoading(false);
     }

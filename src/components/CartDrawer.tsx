@@ -11,9 +11,10 @@ import {
   X,
 } from 'lucide-react';
 import type { CartItem, DeliveryZoneDTO, OrderDTO, RestaurantSettingsDTO } from '../types.ts';
+import { ApiResponseError, isBackendUnavailableError, readJsonSafe } from '../lib/api.ts';
 import { formatDisplayMoney } from '../lib/currency.ts';
 import { optionalAuthFetch } from '../lib/firebase.ts';
-import { formatMoney } from '../lib/format.ts';
+import { buildWhatsAppUrl, formatMoney, formatOrderWhatsAppMessage } from '../lib/format.ts';
 import { SafeImage } from './SafeImage.tsx';
 
 export type VerifiedTableInfo = {
@@ -129,6 +130,7 @@ export function CartDrawer({
     order: OrderDTO;
     whatsappUrl: string | null;
     whatsappMessage: string;
+    directWhatsAppOnly?: boolean;
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -178,15 +180,18 @@ export function CartDrawer({
             pointsToRedeem,
           }),
         });
-        if (res.ok) {
-          const data = await res.json();
-          setPricing(data);
-        } else {
-          const errData = await res.json();
-          setErrorMsg(errData.error || null);
+        const data = await readJsonSafe<PricingPreview>(
+          res,
+          'Unable to calculate order total.'
+        );
+        setPricing(data);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (isBackendUnavailableError(err)) {
+          setPricing(null);
+        } else if (err instanceof ApiResponseError) {
+          setErrorMsg(err.message);
         }
-      } catch {
-        // Ignore abort errors
       } finally {
         setPricingLoading(false);
       }
@@ -268,11 +273,11 @@ export function CartDrawer({
           specialInstructions: specialInstructions.trim(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Could not submit your order. Please try again.');
-        return;
-      }
+      const data = await readJsonSafe<{
+        order: OrderDTO;
+        whatsappUrl: string | null;
+        whatsappMessage: string;
+      }>(res, 'Could not submit your order. Please try again.');
       setCreatedOrder({
         order: data.order,
         whatsappUrl: data.whatsappUrl,
@@ -284,8 +289,102 @@ export function CartDrawer({
       setRedeemPoints(false);
       onOrderCreated?.();
       setStep('success');
-    } catch {
-      setErrorMsg('Network error while saving your order. Please try again.');
+    } catch (err) {
+      if (isBackendUnavailableError(err)) {
+        const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+        const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+        const selectedZone = deliveryZones.find((z) => z.id === deliveryZoneId) ?? null;
+        const addOnsTotal = cart.reduce(
+          (sum, item) =>
+            sum +
+            (item.extras.reduce((s, x) => s + x.price, 0) +
+              (item.customizations ?? []).reduce((s, c) => s + c.price, 0)) *
+              item.quantity,
+          0
+        );
+        const deliveryFee =
+          fulfillmentType === 'delivery' && selectedZone
+            ? selectedZone.freeDeliveryThreshold !== null &&
+              localSubtotal >= selectedZone.freeDeliveryThreshold
+              ? 0
+              : selectedZone.deliveryFee
+            : 0;
+        const taxAmount = Number(
+          ((localSubtotal * (Number(settings.taxRatePercent) || 0)) / 100).toFixed(2)
+        );
+        const grandTotal = Number((localSubtotal + taxAmount + deliveryFee).toFixed(2));
+        const nowIso = new Date().toISOString();
+        const localOrder: OrderDTO = {
+          id: 0,
+          orderNumber: `WA-${dateStamp}-${suffix}`,
+          customerId: null,
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          customerEmail: customerEmail.trim(),
+          fulfillmentType,
+          tableNumber: fulfillmentType === 'dine_in' && verifiedTable ? verifiedTable.tableNumber : '',
+          deliveryZoneId: fulfillmentType === 'delivery' ? deliveryZoneId : null,
+          deliveryZoneName: fulfillmentType === 'delivery' ? selectedZone?.name ?? '' : '',
+          deliveryAddress: fulfillmentType === 'delivery' ? deliveryAddress.trim() : '',
+          paymentMethod,
+          status: 'new',
+          couponCode: '',
+          promotionTitle: '',
+          subtotal: Number(localSubtotal.toFixed(2)),
+          addOnsTotal: Number(addOnsTotal.toFixed(2)),
+          discountAmount: 0,
+          loyaltyDiscount: 0,
+          pointsRedeemed: 0,
+          pointsEarned: 0,
+          taxAmount,
+          deliveryFee,
+          refundAmount: 0,
+          grandTotal,
+          specialInstructions: specialInstructions.trim(),
+          internalNotes: '',
+          whatsappOpenedAt: null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          items: cart.map((item, idx) => {
+            const unitPrice =
+              item.baseUnitPrice +
+              item.variantDelta +
+              item.extras.reduce((s, x) => s + x.price, 0) +
+              (item.customizations ?? []).reduce((s, c) => s + c.price, 0);
+            return {
+              id: idx + 1,
+              menuItemId: item.menuItemId,
+              itemName: item.name,
+              variantName: item.variantName,
+              extrasJson: item.extras,
+              customizationsJson: item.customizations ?? [],
+              quantity: item.quantity,
+              unitPrice: Number(unitPrice.toFixed(2)),
+              lineTotal: Number((unitPrice * item.quantity).toFixed(2)),
+              specialInstructions: item.specialInstructions,
+            };
+          }),
+        };
+        const whatsappMessage = formatOrderWhatsAppMessage(localOrder, settings);
+        const whatsappUrl = buildWhatsAppUrl(settings.whatsappNumber, whatsappMessage);
+        setCreatedOrder({
+          order: localOrder,
+          whatsappUrl,
+          whatsappMessage,
+          directWhatsAppOnly: true,
+        });
+        onClearCart();
+        setAppliedCoupon('');
+        setCouponInput('');
+        setRedeemPoints(false);
+        setStep('success');
+        return;
+      }
+      if (err instanceof ApiResponseError) {
+        setErrorMsg(err.message);
+      } else {
+        setErrorMsg('Network error while preparing your order. Please try again.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -361,6 +460,11 @@ export function CartDrawer({
                   </span>
                   . Tap the button below to open WhatsApp with your complete order prefilled. Your order is confirmed once our staff replies.
                 </p>
+                {createdOrder.directWhatsAppOnly && (
+                  <p className="text-xs text-[#7A3718]/90 border-t border-[#ECC9B8] pt-2 leading-relaxed">
+                    Note: Online order tracking is not connected on this host, so this order was not saved to a database — please send the WhatsApp message below to submit it directly to the restaurant.
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2.5 text-sm border-t border-b border-[#E2DBD0] py-4">

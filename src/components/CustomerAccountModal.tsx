@@ -5,6 +5,7 @@ import type {
   MenuItemDTO,
   RestaurantSettingsDTO,
 } from '../types.ts';
+import { ApiResponseError, readJsonSafe } from '../lib/api.ts';
 import {
   auth,
   authFetch,
@@ -69,16 +70,14 @@ export function CustomerAccountModal({
     setLoading(true);
     try {
       const res = await authFetch('/api/account/profile');
-      if (res.ok) {
-        const data = (await res.json()) as CustomerAccountProfileDTO;
-        setProfile(data);
-        setEditName(data.user.displayName || '');
-        setEditPhone(data.user.phone || '');
-        setEditAddress(data.user.defaultAddress || '');
-        onProfileChanged(data);
-      }
+      const data = await readJsonSafe<CustomerAccountProfileDTO>(res);
+      setProfile(data);
+      setEditName(data.user.displayName || '');
+      setEditPhone(data.user.phone || '');
+      setEditAddress(data.user.defaultAddress || '');
+      onProfileChanged(data);
     } catch {
-      // Ignore silent load errors
+      // Ignore silent load errors when backend API is unavailable
     } finally {
       setLoading(false);
     }
@@ -135,15 +134,19 @@ export function CustomerAccountModal({
           defaultAddress: editAddress,
         }),
       });
-      if (res.ok) {
-        setSaveMsg('Profile updated.');
-        await loadProfile();
+      await readJsonSafe(res, 'Could not update profile.');
+      setSaveMsg('Profile updated.');
+      await loadProfile();
+    } catch (err) {
+      if (err instanceof ApiResponseError) {
+        setSaveMsg(
+          err.isBackendUnavailable
+            ? 'Profile updates require the backend server to be connected.'
+            : err.message
+        );
       } else {
-        const d = await res.json();
-        setSaveMsg(d.error || 'Could not update profile.');
+        setSaveMsg('Network error saving profile.');
       }
-    } catch {
-      setSaveMsg('Network error saving profile.');
     }
   };
 
