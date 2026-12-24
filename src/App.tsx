@@ -1,0 +1,99 @@
+import { useCallback, useEffect, useState } from 'react';
+import { AdminDashboard } from './components/admin/AdminDashboard.tsx';
+import { StorefrontView } from './components/StorefrontView.tsx';
+import type { StorefrontPayload } from './types.ts';
+
+type AppRoute = 'storefront' | 'admin-login' | 'admin';
+
+function getRoute(): AppRoute {
+  if (typeof window === 'undefined') return 'storefront';
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (path === '/admin/login') return 'admin-login';
+  if (path === '/admin' || path.startsWith('/admin/')) return 'admin';
+  return 'storefront';
+}
+
+export default function App() {
+  const [route, setRoute] = useState<AppRoute>(getRoute);
+  const [storefront, setStorefront] = useState<StorefrontPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadStorefront = useCallback(async () => {
+    try {
+      const res = await fetch('/api/storefront');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to load restaurant data');
+      setStorefront(data as StorefrontPayload);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to connect to the server.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadStorefront();
+    const handlePop = () => setRoute(getRoute());
+    window.addEventListener('popstate', handlePop);
+    return () => window.removeEventListener('popstate', handlePop);
+  }, [loadStorefront]);
+
+  const navigate = useCallback((target: AppRoute, replace = false) => {
+    const path =
+      target === 'admin-login' ? '/admin/login' : target === 'admin' ? '/admin' : '/';
+    if (window.location.pathname !== path) {
+      if (replace) {
+        window.history.replaceState({}, '', path);
+      } else {
+        window.history.pushState({}, '', path);
+      }
+    }
+    setRoute(target);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  if (loading && !storefront) {
+    return (
+      <div className="min-h-screen bg-[#FAF9F6] flex items-center justify-center px-6">
+        <div className="w-6 h-6 border-2 border-[#1B4332] border-t-transparent rounded-full animate-spin" aria-label="Loading" />
+      </div>
+    );
+  }
+
+  if (error || !storefront) {
+    return (
+      <div className="min-h-screen bg-[#FAF9F6] flex flex-col items-center justify-center px-6 text-center space-y-4">
+        <h1 className="font-display text-3xl text-[#141412]">Unable to load menu</h1>
+        <p className="text-sm text-[#6E6A61] max-w-md">{error || 'Please try again in a moment.'}</p>
+        <button
+          type="button"
+          onClick={() => {
+            setLoading(true);
+            loadStorefront();
+          }}
+          className="h-10 px-6 bg-[#1B4332] hover:bg-[#143326] text-white text-sm font-medium rounded-md transition-colors"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (route === 'admin' || route === 'admin-login') {
+    return (
+      <AdminDashboard
+        restaurantSettings={storefront.settings}
+        mode={route === 'admin-login' ? 'login' : 'dashboard'}
+        onAuthRouteChange={(target, replace) =>
+          navigate(target === 'login' ? 'admin-login' : 'admin', replace)
+        }
+        onBackStorefront={() => navigate('storefront')}
+        onStorefrontRefresh={loadStorefront}
+      />
+    );
+  }
+
+  return <StorefrontView data={storefront} />;
+}

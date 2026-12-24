@@ -1,0 +1,6 @@
+{
+  "name": "Atelier Hearth — Restaurant & WhatsApp Ordering",
+  "description": "Premium restaurant storefront with interactive menu, WhatsApp ordering, table reservations, and a full PostgreSQL-backed admin dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
