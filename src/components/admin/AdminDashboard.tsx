@@ -26,7 +26,8 @@ import {
   seedAdminDemoFromStorefront,
   setDemoModeActive,
 } from '../../lib/adminDemo.ts';
-import { auth, authFetch, logOut, signInWithGoogle } from '../../lib/firebase.ts';
+import { readJsonSafe, resolveApiUrl } from '../../lib/api.ts';
+import { auth, authFetch } from '../../lib/firebase.ts';
 import type {
   AdminUserDTO,
   RestaurantSettingsDTO,
@@ -37,7 +38,6 @@ import { AdminContent } from './AdminContent.tsx';
 import { AdminCustomers, AdminReviews } from './AdminCustomersReviews.tsx';
 import { AdminDelivery } from './AdminDelivery.tsx';
 import { AdminInventory } from './AdminInventory.tsx';
-import { AdminLogin } from './AdminLogin.tsx';
 import { AdminMenu } from './AdminMenu.tsx';
 import { AdminOrders } from './AdminOrders.tsx';
 import { AdminOverview } from './AdminOverview.tsx';
@@ -73,31 +73,20 @@ const NAV_ITEMS: NavItem[] = [
 export function AdminDashboard({
   restaurantSettings,
   storefrontData,
-  mode,
-  onAuthRouteChange,
   onBackStorefront,
   onStorefrontRefresh,
 }: {
   restaurantSettings: RestaurantSettingsDTO;
   storefrontData: StorefrontPayload;
-  mode: 'login' | 'dashboard';
-  onAuthRouteChange: (target: 'login' | 'dashboard', replace?: boolean) => void;
   onBackStorefront: () => void;
   onStorefrontRefresh: () => void;
 }) {
-  const isDevDemoAllowed = import.meta.env.DEV && mode === 'dashboard';
-  if (isDevDemoAllowed && !auth.currentUser) {
-    seedAdminDemoFromStorefront(storefrontData);
+  seedAdminDemoFromStorefront(storefrontData);
+  const [appUser, setAppUser] = useState<AdminUserDTO>(DEMO_ADMIN_USER);
+  const [isDemoSession, setIsDemoSession] = useState(true);
+  if (!auth.currentUser) {
     setDemoModeActive(true);
   }
-  const [authReady, setAuthReady] = useState(isDevDemoAllowed);
-  const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [appUser, setAppUser] = useState<AdminUserDTO | null>(
-    isDevDemoAllowed ? DEMO_ADMIN_USER : null
-  );
-  const [isDemoSession, setIsDemoSession] = useState(isDevDemoAllowed);
-  const [unauthEmail, setUnauthEmail] = useState<string | null>(null);
   const [section, setSection] = useState('overview');
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -113,47 +102,32 @@ export function AdminDashboard({
     setTimeout(() => setToast(null), 3000);
   };
 
-  const fetchMe = async () => {
-    try {
-      const res = await authFetch('/api/auth/me');
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Auth check failed');
-      const u = data.user as AdminUserDTO;
-      if (u.role === 'owner' || u.role === 'staff') {
-        setAppUser(u);
-        setUnauthEmail(null);
-      } else {
-        setAppUser(null);
-        setUnauthEmail(u.email);
-      }
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to verify session.');
-      setAppUser(null);
-    }
-  };
-
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (user) {
-        setDemoModeActive(false);
-        setIsDemoSession(false);
-        await fetchMe();
-      } else if (import.meta.env.DEV && mode === 'dashboard') {
-        seedAdminDemoFromStorefront(storefrontData);
-        setDemoModeActive(true);
-        setIsDemoSession(true);
-        setAppUser(DEMO_ADMIN_USER);
-        setUnauthEmail(null);
-      } else {
-        setDemoModeActive(false);
-        setIsDemoSession(false);
-        setAppUser(null);
-        setUnauthEmail(null);
+        try {
+          const token = await user.getIdToken();
+          const res = await fetch(resolveApiUrl('/api/auth/me'), {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          const data = await readJsonSafe<{ user: AdminUserDTO }>(res);
+          if (data.user.role === 'owner' || data.user.role === 'staff') {
+            setDemoModeActive(false);
+            setIsDemoSession(false);
+            setAppUser(data.user);
+            return;
+          }
+        } catch {
+          // Keep demo dashboard accessible when backend API is unavailable or user is non-admin
+        }
       }
-      setAuthReady(true);
+      seedAdminDemoFromStorefront(storefrontData);
+      setDemoModeActive(true);
+      setIsDemoSession(true);
+      setAppUser(DEMO_ADMIN_USER);
     });
     return () => unsub();
-  }, [mode, storefrontData]);
+  }, [storefrontData]);
 
   const refreshSettings = async () => {
     try {
@@ -168,61 +142,10 @@ export function AdminDashboard({
     onStorefrontRefresh();
   };
 
-  const handleSignIn = async () => {
-    setAuthError(null);
-    setAuthLoading(true);
-    try {
-      await signInWithGoogle();
-      await fetchMe();
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign-in cancelled or failed.');
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!authReady) return;
-    if (import.meta.env.DEV && mode === 'dashboard') return;
-    if (appUser && !isDemoSession && mode === 'login') {
-      onAuthRouteChange('dashboard', true);
-    } else if (!appUser && mode === 'dashboard') {
-      onAuthRouteChange('login', true);
-    }
-  }, [authReady, appUser, isDemoSession, mode, onAuthRouteChange]);
-
-  const handleLogout = async () => {
+  const handleExitAdmin = () => {
     setDemoModeActive(false);
-    setIsDemoSession(false);
-    if (auth.currentUser) {
-      await logOut();
-    }
-    setAppUser(null);
-    setUnauthEmail(null);
-    onAuthRouteChange('login', true);
+    onBackStorefront();
   };
-
-  if (!authReady) {
-    return (
-      <div className="min-h-screen bg-[#20201D] flex items-center justify-center text-sm text-neutral-400">
-        Verifying session...
-      </div>
-    );
-  }
-
-  if (!appUser) {
-    return (
-      <AdminLogin
-        restaurantName={liveSettings.restaurantName}
-        onSignIn={handleSignIn}
-        onBackHome={onBackStorefront}
-        loading={authLoading}
-        error={authError}
-        signedInUnauthorizedEmail={unauthEmail}
-        onSignOut={handleLogout}
-      />
-    );
-  }
 
   const isOwner = appUser.role === 'owner';
   const allowedNav = NAV_ITEMS.filter(
@@ -286,11 +209,11 @@ export function AdminDashboard({
           )}
           <button
             type="button"
-            onClick={handleLogout}
+            onClick={handleExitAdmin}
             className="w-full flex items-center gap-3 px-3 py-2 text-xs font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 rounded-xl transition-colors duration-200"
           >
             <LogOut className="w-4 h-4 shrink-0" />
-            {!collapsed && <span>Sign out</span>}
+            {!collapsed && <span>Back to Site</span>}
           </button>
         </div>
       </aside>
@@ -325,9 +248,9 @@ export function AdminDashboard({
               })}
             </nav>
             <div className="p-3 border-t border-neutral-200">
-              <button type="button" onClick={handleLogout} className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-neutral-600 hover:bg-neutral-100 rounded-xl transition-colors">
+              <button type="button" onClick={handleExitAdmin} className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-neutral-600 hover:bg-neutral-100 rounded-xl transition-colors">
                 <LogOut className="w-4 h-4" />
-                <span>Sign out</span>
+                <span>Back to Site</span>
               </button>
             </div>
           </aside>

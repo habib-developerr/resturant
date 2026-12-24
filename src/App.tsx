@@ -9,13 +9,18 @@ import {
 } from './lib/api.ts';
 import type { StorefrontPayload } from './types.ts';
 
-type AppRoute = 'storefront' | 'admin-login' | 'admin';
+type AppRoute = 'storefront' | 'admin';
 
 function getRoute(): AppRoute {
   if (typeof window === 'undefined') return 'storefront';
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
-  if (path === '/admin/login') return 'admin-login';
-  if (path === '/admin' || path.startsWith('/admin/')) return 'admin';
+  if (path === '/admin/login') {
+    window.history.replaceState({}, '', '/admin');
+    return 'admin';
+  }
+  if (path === '/admin' || path === '/admin/dashboard' || path.startsWith('/admin/')) {
+    return 'admin';
+  }
   return 'storefront';
 }
 
@@ -64,8 +69,7 @@ export default function App() {
   }, [loadStorefront]);
 
   const navigate = useCallback((target: AppRoute, replace = false) => {
-    const path =
-      target === 'admin-login' ? '/admin/login' : target === 'admin' ? '/admin' : '/';
+    const path = target === 'admin' ? '/admin' : '/';
     if (window.location.pathname !== path) {
       if (replace) {
         window.history.replaceState({}, '', path);
@@ -111,15 +115,11 @@ export default function App() {
     );
   }
 
-  if (route === 'admin' || route === 'admin-login') {
+  if (route === 'admin') {
     return (
       <AdminDashboard
         restaurantSettings={storefront.settings}
         storefrontData={storefront}
-        mode={route === 'admin-login' ? 'login' : 'dashboard'}
-        onAuthRouteChange={(target, replace) =>
-          navigate(target === 'login' ? 'admin-login' : 'admin', replace)
-        }
         onBackStorefront={() => navigate('storefront')}
         onStorefrontRefresh={loadStorefront}
       />

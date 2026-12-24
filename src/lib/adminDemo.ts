@@ -89,11 +89,11 @@ const state: DemoState = {
 let demoActive = false;
 
 export function isDemoModeActive(): boolean {
-  return Boolean(import.meta.env.DEV && demoActive);
+  return demoActive;
 }
 
 export function setDemoModeActive(active: boolean): void {
-  demoActive = Boolean(import.meta.env.DEV && active);
+  demoActive = Boolean(active);
 }
 
 function isoDaysAgo(days: number, hour = 18): string {
@@ -109,7 +109,7 @@ function genId(): number {
 }
 
 export function seedAdminDemoFromStorefront(payload: StorefrontPayload): void {
-  if (!import.meta.env.DEV || state.initialized) return;
+  if (state.initialized) return;
   state.initialized = true;
   state.settings = structuredClone(payload.settings);
   state.categories = structuredClone(payload.categories);
@@ -433,7 +433,7 @@ export async function handleDemoAdminRequest(
   input: string,
   init: RequestInit = {}
 ): Promise<Response | null> {
-  if (!import.meta.env.DEV || !demoActive) return null;
+  if (!demoActive) return null;
   const url = new URL(input, 'http://localhost');
   const path = url.pathname;
   const method = (init.method || 'GET').toUpperCase();

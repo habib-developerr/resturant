@@ -32,7 +32,7 @@ export const signUpWithEmail = async (email: string, password: string, displayNa
 export const logOut = () => signOut(auth);
 
 export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  if (import.meta.env.DEV && isDemoModeActive() && !auth.currentUser) {
+  if (isDemoModeActive()) {
     const demoRes = await handleDemoAdminRequest(input, init);
     if (demoRes) return demoRes;
   }
