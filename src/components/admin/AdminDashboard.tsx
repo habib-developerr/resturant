@@ -21,8 +21,18 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
+import {
+  DEMO_ADMIN_USER,
+  seedAdminDemoFromStorefront,
+  setDemoModeActive,
+} from '../../lib/adminDemo.ts';
 import { auth, authFetch, logOut, signInWithGoogle } from '../../lib/firebase.ts';
-import type { AdminUserDTO, RestaurantSettingsDTO, StaffPermissions } from '../../types.ts';
+import type {
+  AdminUserDTO,
+  RestaurantSettingsDTO,
+  StaffPermissions,
+  StorefrontPayload,
+} from '../../types.ts';
 import { AdminContent } from './AdminContent.tsx';
 import { AdminCustomers, AdminReviews } from './AdminCustomersReviews.tsx';
 import { AdminDelivery } from './AdminDelivery.tsx';
@@ -62,21 +72,31 @@ const NAV_ITEMS: NavItem[] = [
 
 export function AdminDashboard({
   restaurantSettings,
+  storefrontData,
   mode,
   onAuthRouteChange,
   onBackStorefront,
   onStorefrontRefresh,
 }: {
   restaurantSettings: RestaurantSettingsDTO;
+  storefrontData: StorefrontPayload;
   mode: 'login' | 'dashboard';
   onAuthRouteChange: (target: 'login' | 'dashboard', replace?: boolean) => void;
   onBackStorefront: () => void;
   onStorefrontRefresh: () => void;
 }) {
-  const [authReady, setAuthReady] = useState(false);
+  const isDevDemoAllowed = import.meta.env.DEV && mode === 'dashboard';
+  if (isDevDemoAllowed && !auth.currentUser) {
+    seedAdminDemoFromStorefront(storefrontData);
+    setDemoModeActive(true);
+  }
+  const [authReady, setAuthReady] = useState(isDevDemoAllowed);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [appUser, setAppUser] = useState<AdminUserDTO | null>(null);
+  const [appUser, setAppUser] = useState<AdminUserDTO | null>(
+    isDevDemoAllowed ? DEMO_ADMIN_USER : null
+  );
+  const [isDemoSession, setIsDemoSession] = useState(isDevDemoAllowed);
   const [unauthEmail, setUnauthEmail] = useState<string | null>(null);
   const [section, setSection] = useState('overview');
   const [collapsed, setCollapsed] = useState(false);
@@ -115,15 +135,25 @@ export function AdminDashboard({
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (user) {
+        setDemoModeActive(false);
+        setIsDemoSession(false);
         await fetchMe();
+      } else if (import.meta.env.DEV && mode === 'dashboard') {
+        seedAdminDemoFromStorefront(storefrontData);
+        setDemoModeActive(true);
+        setIsDemoSession(true);
+        setAppUser(DEMO_ADMIN_USER);
+        setUnauthEmail(null);
       } else {
+        setDemoModeActive(false);
+        setIsDemoSession(false);
         setAppUser(null);
         setUnauthEmail(null);
       }
       setAuthReady(true);
     });
     return () => unsub();
-  }, []);
+  }, [mode, storefrontData]);
 
   const refreshSettings = async () => {
     try {
@@ -153,15 +183,20 @@ export function AdminDashboard({
 
   useEffect(() => {
     if (!authReady) return;
-    if (appUser && mode === 'login') {
+    if (import.meta.env.DEV && mode === 'dashboard') return;
+    if (appUser && !isDemoSession && mode === 'login') {
       onAuthRouteChange('dashboard', true);
     } else if (!appUser && mode === 'dashboard') {
       onAuthRouteChange('login', true);
     }
-  }, [authReady, appUser, mode, onAuthRouteChange]);
+  }, [authReady, appUser, isDemoSession, mode, onAuthRouteChange]);
 
   const handleLogout = async () => {
-    await logOut();
+    setDemoModeActive(false);
+    setIsDemoSession(false);
+    if (auth.currentUser) {
+      await logOut();
+    }
     setAppUser(null);
     setUnauthEmail(null);
     onAuthRouteChange('login', true);
@@ -314,6 +349,11 @@ export function AdminDashboard({
             <h1 className="text-sm font-semibold text-neutral-900 truncate">
               Admin / {currentNav?.label}
             </h1>
+            {isDemoSession && (
+              <span className="hidden sm:inline-flex items-center px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide rounded-md bg-[#FBF1EC] text-[#B84F22] border border-[#ECC9B8] whitespace-nowrap">
+                Demo Mode
+              </span>
+            )}
           </div>
 
           <button

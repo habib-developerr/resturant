@@ -56,16 +56,16 @@ export default function App() {
 
   if (loading && !storefront) {
     return (
-      <div className="min-h-screen bg-[#FAF9F6] flex items-center justify-center px-6">
-        <div className="w-6 h-6 border-2 border-[#1B4332] border-t-transparent rounded-full animate-spin" aria-label="Loading" />
+      <div className="min-h-screen bg-[#F5F0E7] flex items-center justify-center px-6">
+        <div className="w-6 h-6 border-2 border-[#D96B38] border-t-transparent rounded-full animate-spin" aria-label="Loading" />
       </div>
     );
   }
 
   if (error || !storefront) {
     return (
-      <div className="min-h-screen bg-[#FAF9F6] flex flex-col items-center justify-center px-6 text-center space-y-4">
-        <h1 className="font-display text-3xl text-[#141412]">Unable to load menu</h1>
+      <div className="min-h-screen bg-[#F5F0E7] flex flex-col items-center justify-center px-6 text-center space-y-4">
+        <h1 className="font-display text-3xl text-[#20201D]">Unable to load menu</h1>
         <p className="text-sm text-[#6E6A61] max-w-md">{error || 'Please try again in a moment.'}</p>
         <button
           type="button"
@@ -73,7 +73,7 @@ export default function App() {
             setLoading(true);
             loadStorefront();
           }}
-          className="h-10 px-6 bg-[#1B4332] hover:bg-[#143326] text-white text-sm font-medium rounded-md transition-colors"
+          className="h-10 px-6 bg-[#D96B38] hover:bg-[#BE592A] text-white text-sm font-medium rounded-md transition-colors"
         >
           Retry
         </button>
@@ -85,6 +85,7 @@ export default function App() {
     return (
       <AdminDashboard
         restaurantSettings={storefront.settings}
+        storefrontData={storefront}
         mode={route === 'admin-login' ? 'login' : 'dashboard'}
         onAuthRouteChange={(target, replace) =>
           navigate(target === 'login' ? 'admin-login' : 'admin', replace)

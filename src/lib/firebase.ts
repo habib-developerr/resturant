@@ -9,6 +9,7 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { handleDemoAdminRequest, isDemoModeActive } from './adminDemo.ts';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -30,6 +31,10 @@ export const signUpWithEmail = async (email: string, password: string, displayNa
 export const logOut = () => signOut(auth);
 
 export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  if (import.meta.env.DEV && isDemoModeActive() && !auth.currentUser) {
+    const demoRes = await handleDemoAdminRequest(input, init);
+    if (demoRes) return demoRes;
+  }
   await auth.authStateReady();
   const user = auth.currentUser;
   if (!user) {
